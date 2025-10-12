@@ -1,101 +1,180 @@
 <!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>Exergame Pose Skeleton</title>
-  <script type="module">
-    import { PoseLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest";
+<html lang="en-us">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <title>Unity Web Player | MediaPipe</title>
+    <link rel="shortcut icon" href="TemplateData/favicon.ico">
+    <link rel="stylesheet" href="TemplateData/style.css">
 
-    let video, canvas, ctx, poseLandmarker;
-    let score = 0;
-
-    // Definisi koneksi skeleton (index berdasarkan PoseLandmarker 33 titik)
-    const connections = [
-      [11, 13], [13, 15],   // Left arm
-      [12, 14], [14, 16],   // Right arm
-      [11, 12],             // Shoulders
-      [23, 24],             // Hips
-      [11, 23], [12, 24],   // Torso
-      [23, 25], [25, 27], [27, 29], [29, 31], // Left leg
-      [24, 26], [26, 28], [28, 30], [30, 32], // Right leg
-      [0, 11], [0, 12]      // Nose to shoulders
-    ];
-
-    async function init() {
-      video = document.getElementById("video");
-      canvas = document.getElementById("output");
-      ctx = canvas.getContext("2d");
-
-      // Load model
-      const vision = await FilesetResolver.forVisionTasks(
-        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm"
-      );
-      poseLandmarker = await PoseLandmarker.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath: "https://storage.googleapis.com/mediapipe-tasks/pose_landmarker/pose_landmarker_lite.task"
-        },
-        runningMode: "VIDEO",
-        numPoses: 1
-      });
-
-      // Kamera
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-      video.srcObject = stream;
-
-      video.addEventListener("loadeddata", () => {
-        requestAnimationFrame(loop);
-      });
-    }
-
-    async function loop() {
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-      if (poseLandmarker) {
-        const result = await poseLandmarker.detectForVideo(video, performance.now());
-
-        if (result.landmarks && result.landmarks.length > 0) {
-          const kp = result.landmarks[0];
-
-          // Gambar skeleton (garis antar titik)
-          ctx.strokeStyle = "cyan";
-          ctx.lineWidth = 2;
-          connections.forEach(([a, b]) => {
-            const pa = kp[a], pb = kp[b];
-            ctx.beginPath();
-            ctx.moveTo(pa.x * canvas.width, pa.y * canvas.height);
-            ctx.lineTo(pb.x * canvas.width, pb.y * canvas.height);
-            ctx.stroke();
-          });
-
-          // Gambar titik
-          kp.forEach(p => {
-            ctx.beginPath();
-            ctx.arc(p.x * canvas.width, p.y * canvas.height, 4, 0, 2 * Math.PI);
-            ctx.fillStyle = "red";
-            ctx.fill();
-          });
-
-          // Contoh logika game: tangan kanan di atas kepala
-          const rightWrist = kp[16];
-          const nose = kp[0];
-          if (rightWrist.y < nose.y) {
-            score++;
-          }
-
-          // Skor
-          ctx.fillStyle = "yellow";
-          ctx.font = "24px Arial";
-          ctx.fillText("Score: " + score, 20, 40);
-        }
+    <style>
+      /* Unity fullscreen container */
+      #unity-container { 
+        position: fixed; 
+        width: 100%; 
+        height: 100%; 
+        top: 0; 
+        left: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #000;
       }
-      requestAnimationFrame(loop);
-    }
 
-    window.onload = init;
-  </script>
-</head>
-<body style="margin:0; background:black; display:flex; justify-content:center; align-items:center; height:100vh;">
-  <video id="video" autoplay playsinline style="display:none;"></video>
-  <canvas id="output" width="640" height="480" style="border:2px solid white;"></canvas>
-</body>
+      /* Pastikan canvas menyesuaikan proporsi */
+      #unity-canvas {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+      }
+
+      /* Loading bar di tengah */
+      #unity-loading-bar {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+      }
+
+      #unity-logo {
+        margin-bottom: 20px;
+      }
+
+      #unity-progress-bar-empty {
+        width: 300px;
+        height: 20px;
+        border: 1px solid #fff;
+        background: rgba(255,255,255,0.1);
+      }
+
+      #unity-progress-bar-full {
+        width: 0%;
+        height: 100%;
+        background: #09f;
+      }
+    </style>
+  </head>
+  
+  <body>
+    <video id="video_input" autoplay playsinline style="display:none;"></video>
+  
+    <div id="unity-container" class="unity-desktop">
+      <canvas id="unity-canvas" width=960 height=600 tabindex="-1"></canvas>
+
+      <div id="unity-loading-bar">
+        <div id="unity-logo"><img src="TemplateData/progressLogo.png" alt="logo"></div>
+        <div id="unity-progress-bar-empty">
+          <div id="unity-progress-bar-full"></div>
+        </div>
+      </div>
+
+      <div id="unity-warning"></div>
+      <div id="unity-footer">
+        <div id="unity-build-title">MediaPipe</div>
+      </div>
+    </div>
+    
+    <script type="module">
+      import { PoseLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest";
+
+      let poseLandmarker;
+      let video;
+      window.unityInstance = null;
+
+      async function init() {
+        video = document.getElementById("video_input");
+
+        const vision = await FilesetResolver.forVisionTasks(
+          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm"
+        );
+        poseLandmarker = await PoseLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath: "https://storage.googleapis.com/mediapipe-tasks/pose_landmarker/pose_landmarker_lite.task"
+          },
+          runningMode: "VIDEO",
+          numPoses: 1
+        });
+
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        video.srcObject = stream;
+
+        video.addEventListener("loadeddata", () => {
+          console.log("Kamera siap, memulai deteksi pose...");
+          requestAnimationFrame(loop);
+        });
+      }
+
+      async function loop() {
+        if (poseLandmarker && window.unityInstance) {
+          const result = await poseLandmarker.detectForVideo(video, performance.now());
+
+          if (result.landmarks && result.landmarks.length > 0) {
+            const kp = result.landmarks[0];
+            const poseDataForUnity = { landmarks: kp };
+            const jsonData = JSON.stringify(poseDataForUnity);
+
+            window.unityInstance.SendMessage(
+              'PoseManager',
+              'ReceivePoseData',
+              jsonData
+            );
+          }
+        }
+        requestAnimationFrame(loop);
+      }
+
+      init();
+    </script>
+    
+    <script>
+      var canvas = document.querySelector("#unity-canvas");
+
+      function unityShowBanner(msg, type) { /* boleh dikosongkan */ }
+
+      var buildUrl = "Build";
+      var loaderUrl = buildUrl + "/h.loader.js";
+      var config = {
+        arguments: [],
+        dataUrl: buildUrl + "/h.data.unityweb",
+        frameworkUrl: buildUrl + "/h.framework.js.unityweb",
+        codeUrl: buildUrl + "/h.wasm.unityweb",
+        streamingAssetsUrl: "StreamingAssets",
+        companyName: "DefaultCompany",
+        productName: "MediaPipe",
+        productVersion: "0.1.0",
+        showBanner: unityShowBanner,
+      };
+
+      if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
+        var meta = document.createElement('meta');
+        meta.name = 'viewport';
+        meta.content = 'width=device-width, height=device-height, initial-scale=1.0, user-scalable=no, shrink-to-fit=yes';
+        document.getElementsByTagName('head')[0].appendChild(meta);
+        document.querySelector("#unity-container").className = "unity-mobile";
+        canvas.className = "unity-mobile";
+      }
+
+      document.querySelector("#unity-loading-bar").style.display = "block";
+
+      var script = document.createElement("script");
+      script.src = loaderUrl;
+      script.onload = () => {
+        createUnityInstance(canvas, config, (progress) => {
+          document.querySelector("#unity-progress-bar-full").style.width = 100 * progress + "%";
+        }).then((unityInstance) => {
+          window.unityInstance = unityInstance;
+          console.log("Unity instance siap dan terhubung.");
+
+          document.querySelector("#unity-loading-bar").style.display = "none";
+        }).catch((message) => {
+          alert(message);
+        });
+      };
+      document.body.appendChild(script);
+    </script>
+  </body>
 </html>
